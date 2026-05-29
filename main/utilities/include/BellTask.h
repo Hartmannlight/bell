@@ -36,8 +36,14 @@ class Task {
     if (this->priority <= ESP_TASK_PRIO_MIN)
       this->priority = ESP_TASK_PRIO_MIN + 1;
     if (runOnPSRAM) {
+      // Prefer internal RAM; fall back to PSRAM if exhausted.
+      // IDF 6.0 + OPI PSRAM + SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
+      // makes PSRAM stacks safe (xPortcheckValidStackMem accepts them).
       this->xStack = (StackType_t*)heap_caps_malloc(
-          this->stackSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+          this->stackSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!this->xStack)
+        this->xStack = (StackType_t*)heap_caps_malloc(
+            this->stackSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
 #endif
   }

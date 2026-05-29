@@ -2,8 +2,7 @@
 
 #include <mbedtls/base64.h>    // for mbedtls_base64_encode, mbedtls_base64_...
 #include <mbedtls/bignum.h>    // for mbedtls_mpi_free, mbedtls_mpi_init
-#include <mbedtls/ctr_drbg.h>  // for mbedtls_ctr_drbg_free, mbedtls_ctr_drb...
-#include <mbedtls/entropy.h>   // for mbedtls_entropy_free, mbedtls_entropy_...
+#include "esp_random.h"        // for esp_fill_random (hardware TRNG, replaces mbedtls entropy)
 #include <mbedtls/pkcs5.h>     // for mbedtls_pkcs5_pbkdf2_hmac
 #include <cstdint>             // for uint8_t
 #include <stdexcept>           // for runtime_error
@@ -53,9 +52,9 @@ std::string CryptoMbedTLS::base64Encode(const std::vector<uint8_t>& data) {
 
 // Sha1
 void CryptoMbedTLS::sha1Init() {
-  // Init mbedtls md context, pick sha1
+  // hmac=0: plain hash context — mbedtls 4.0 PSA requires this for md_starts/update/finish
   mbedtls_md_init(&sha1Context);
-  mbedtls_md_setup(&sha1Context, mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), 1);
+  mbedtls_md_setup(&sha1Context, mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), 0);
   mbedtls_md_starts(&sha1Context);
 }
 
@@ -80,18 +79,35 @@ std::string CryptoMbedTLS::sha1Final() {
   return std::string(digest.begin(), digest.end());
 }
 
-// HMAC SHA1
+// HMAC SHA1 — RFC 2104 using plain SHA1 calls (mbedtls 4.0 PSA md_hmac broken).
 std::vector<uint8_t> CryptoMbedTLS::sha1HMAC(
     const std::vector<uint8_t>& inputKey, const std::vector<uint8_t>& message) {
-  std::vector<uint8_t> digest(20);  // SHA1 digest size
+  // RFC 2104: keys longer than block size (64) must be hashed first
+  std::vector<uint8_t> key = inputKey;
+  if (key.size() > 64) {
+    sha1Init();
+    sha1Update(key);
+    key = sha1FinalBytes();  // now 20 bytes
+  }
 
+  uint8_t k_ipad[64] = {}, k_opad[64] = {};
+  for (size_t i = 0; i < 64; i++) {
+    uint8_t ki = (i < key.size()) ? key[i] : 0;
+    k_ipad[i] = ki ^ 0x36;
+    k_opad[i] = ki ^ 0x5c;
+  }
+
+  // inner = SHA1(k_ipad || message)
   sha1Init();
-  mbedtls_md_hmac_starts(&sha1Context, inputKey.data(), inputKey.size());
-  mbedtls_md_hmac_update(&sha1Context, message.data(), message.size());
-  mbedtls_md_hmac_finish(&sha1Context, digest.data());
-  mbedtls_md_free(&sha1Context);
+  sha1Update(std::vector<uint8_t>(k_ipad, k_ipad + 64));
+  sha1Update(message);
+  auto inner = sha1FinalBytes();
 
-  return digest;
+  // result = SHA1(k_opad || inner)
+  sha1Init();
+  sha1Update(std::vector<uint8_t>(k_opad, k_opad + 64));
+  sha1Update(inner);
+  return sha1FinalBytes();
 }
 
 // AES CTR
@@ -129,26 +145,35 @@ void CryptoMbedTLS::aesECBdecrypt(const std::vector<uint8_t>& key,
   }
 }
 
-// PBKDF2
+// PBKDF2-HMAC-SHA1 — manual implementation using our working sha1HMAC.
+// mbedtls 4.0 PSA: mbedtls_pkcs5_pbkdf2_hmac_ext uses md(hmac=1) internally,
+// which silently returns zeros (same root cause as sha1HMAC before our fix).
 std::vector<uint8_t> CryptoMbedTLS::pbkdf2HmacSha1(
     const std::vector<uint8_t>& password, const std::vector<uint8_t>& salt,
     int iterations, int digestSize) {
-  auto digest = std::vector<uint8_t>(digestSize);
+  std::vector<uint8_t> digest(digestSize);
+  int numBlocks = (digestSize + 19) / 20;
 
-#if MBEDTLS_VERSION_NUMBER < 0x03030000
-  // Init sha context
-  sha1Init();
-  mbedtls_pkcs5_pbkdf2_hmac(&sha1Context, password.data(), password.size(),
-                            salt.data(), salt.size(), iterations, digestSize,
-                            digest.data());
+  for (int block = 1; block <= numBlocks; block++) {
+    // U1 = HMAC-SHA1(password, salt || INT(block))
+    std::vector<uint8_t> saltBlock = salt;
+    saltBlock.push_back((block >> 24) & 0xFF);
+    saltBlock.push_back((block >> 16) & 0xFF);
+    saltBlock.push_back((block >> 8)  & 0xFF);
+    saltBlock.push_back( block        & 0xFF);
 
-  // Free sha context
-  mbedtls_md_free(&sha1Context);
-#else
-  mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA1, password.data(),
-                                password.size(), salt.data(), salt.size(),
-                                iterations, digestSize, digest.data());
-#endif
+    auto u = sha1HMAC(password, saltBlock);
+    auto t = u;
+
+    for (int i = 1; i < iterations; i++) {
+      u = sha1HMAC(password, u);
+      for (int j = 0; j < 20; j++) t[j] ^= u[j];
+    }
+
+    int offset  = (block - 1) * 20;
+    int toCopy  = std::min(20, digestSize - offset);
+    for (int j  = 0; j < toCopy; j++) digest[offset + j] = t[j];
+  }
 
   return digest;
 }
@@ -211,29 +236,10 @@ std::vector<uint8_t> CryptoMbedTLS::dhCalculateShared(
   return sharedKey;
 }
 
-// Random stuff
+// Random stuff — use ESP hardware TRNG directly (mbedtls 4.0 removed entropy API)
 std::vector<uint8_t> CryptoMbedTLS::generateVectorWithRandomData(
     size_t length) {
   std::vector<uint8_t> randomVector(length);
-  mbedtls_entropy_context entropy;
-  mbedtls_ctr_drbg_context ctrDrbg;
-  // Personification string
-  const char* pers = "cspotGen";
-
-  // init entropy and random num generator
-  mbedtls_entropy_init(&entropy);
-  mbedtls_ctr_drbg_init(&ctrDrbg);
-
-  // Seed the generator
-  mbedtls_ctr_drbg_seed(&ctrDrbg, mbedtls_entropy_func, &entropy,
-                        (const unsigned char*)pers, 7);
-
-  // Generate random bytes
-  mbedtls_ctr_drbg_random(&ctrDrbg, randomVector.data(), length);
-
-  // Release memory
-  mbedtls_entropy_free(&entropy);
-  mbedtls_ctr_drbg_free(&ctrDrbg);
-
+  esp_fill_random(randomVector.data(), length);
   return randomVector;
 }

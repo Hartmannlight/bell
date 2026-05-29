@@ -49,12 +49,7 @@ int bell::X509Bundle::crtCheckCertificate(mbedtls_x509_crt* child,
     goto cleanup;
   }
 
-  // Fast check to avoid expensive computations when not necessary
-  if (!mbedtls_pk_can_do(&parent.pk, child->MBEDTLS_PRIVATE(sig_pk))) {
-    BELL_LOG(error, TAG, "Simple compare failed");
-    ret = -1;
-    goto cleanup;
-  }
+  // mbedtls 4.0: mbedtls_pk_can_do removed; skip fast check
 
   md_info = mbedtls_md_info_from_type(child->MBEDTLS_PRIVATE(sig_md));
   if ((ret = mbedtls_md(md_info, child->tbs.p, child->tbs.len, hash)) != 0) {
@@ -62,8 +57,9 @@ int bell::X509Bundle::crtCheckCertificate(mbedtls_x509_crt* child,
     goto cleanup;
   }
 
+  // mbedtls 4.0: sig_opts removed, verify_ext signature changed
   if ((ret = mbedtls_pk_verify_ext(
-           child->MBEDTLS_PRIVATE(sig_pk), child->MBEDTLS_PRIVATE(sig_opts),
+           child->MBEDTLS_PRIVATE(sig_pk),
            &parent.pk, child->MBEDTLS_PRIVATE(sig_md), hash,
            mbedtls_md_get_size(md_info), child->MBEDTLS_PRIVATE(sig).p,
            child->MBEDTLS_PRIVATE(sig).len)) != 0) {

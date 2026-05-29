@@ -68,6 +68,7 @@ class HTTPClient {
 
     size_t contentLength();
     size_t totalLength();
+    int statusCode() { return httpStatus; }
 
    private:
     bell::URLParser urlParser;
@@ -80,6 +81,7 @@ class HTTPClient {
     std::vector<uint8_t> rawBody = std::vector<uint8_t>();
     size_t httpBufferAvailable;
 
+    int httpStatus = 0;
     size_t contentSize = 0;
     bool hasContentSize = false;
 
