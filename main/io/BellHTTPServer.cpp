@@ -197,6 +197,8 @@ BellHTTPServer::BellHTTPServer(int serverPort) {
 
   civetWebOptions.push_back("listening_ports");
   civetWebOptions.push_back(port);
+  civetWebOptions.push_back("num_threads");
+  civetWebOptions.push_back("1");
   server = std::make_unique<CivetServer>(civetWebOptions);
 }
 

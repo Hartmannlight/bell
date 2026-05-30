@@ -4,6 +4,8 @@
 #include <string>
 
 #ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#include <esp_log.h>
 #include <esp_pthread.h>
 #include <esp_task.h>
 #include <freertos/FreeRTOS.h>
@@ -36,14 +38,20 @@ class Task {
     if (this->priority <= ESP_TASK_PRIO_MIN)
       this->priority = ESP_TASK_PRIO_MIN + 1;
     if (runOnPSRAM) {
-      // Prefer internal RAM; fall back to PSRAM if exhausted.
-      // IDF 6.0 + OPI PSRAM + SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
-      // makes PSRAM stacks safe (xPortcheckValidStackMem accepts them).
       this->xStack = (StackType_t*)heap_caps_malloc(
           this->stackSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-      if (!this->xStack)
-        this->xStack = (StackType_t*)heap_caps_malloc(
-            this->stackSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!this->xStack) {
+        ESP_LOGE("BellTask", "FATAL: no internal RAM for task '%s' stack (%d bytes). "
+                 "Free internal: %d",
+                 this->TASK.c_str(), this->stackSize,
+                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        abort();
+      }
+      if (!esp_ptr_internal(this->xStack)) {
+        ESP_LOGE("BellTask", "FATAL: task '%s' stack @ %p is PSRAM (MALLOC_CAP_INTERNAL returned non-internal!)",
+                 this->TASK.c_str(), (void*)this->xStack);
+        abort();
+      }
     }
 #endif
   }

@@ -207,7 +207,9 @@ mg_static_assert(sizeof(void *) >= sizeof(int), "data type size check");
 #include <freertos/timers.h>
 #include <freertos/task.h>
 
+#ifndef HAVE_TIMEGM
 #define NEED_TIMEGM
+#endif
 
 #define NI_NUMERICHOST    (1)
 #define EAI_OVERFLOW 14
@@ -244,7 +246,7 @@ int getnameinfo(const struct sockaddr *sa, socklen_t salen,
 }
 
 
-#define HTTP_ESP_STACK (1024 * 16)
+#define HTTP_ESP_STACK (1024 * 8)
 
 #endif
 
@@ -5822,18 +5824,17 @@ mg_start_thread(mg_thread_func_t func, void *param)
 	int result;
 
 #if defined(ESP_PLATFORM)
-  thread_id.stack_size = (HTTP_ESP_STACK + sizeof(StackType_t) - 1) / sizeof(StackType_t);
-  thread_id.task_buffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); 
-  thread_id.x_stack = (StackType_t*) heap_caps_malloc(thread_id.stack_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  thread_id.param = param;
-  thread_id.entry_func = func;
-  thread_id.task_handle = xTaskCreateStaticPinnedToCore(freeRTOSTaskEntryFunc, "civetweb", thread_id.stack_size, &thread_id,
-                  CONFIG_ESP32_PTHREAD_TASK_PRIO_DEFAULT, thread_id.x_stack, thread_id.task_buffer, 1);
-  if (thread_id.task_handle != NULL) {
-    result = 0;
-  } else {
-    result = -1;
-  }
+  /* Heap-allocate the handle so the task entry function has a stable pointer. */
+  cw_thread_handle_t* h = (cw_thread_handle_t*) heap_caps_malloc(sizeof(cw_thread_handle_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  h->stack_size = (HTTP_ESP_STACK + sizeof(StackType_t) - 1) / sizeof(StackType_t);
+  h->task_buffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  h->x_stack = (StackType_t*) heap_caps_malloc(h->stack_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  h->param = param;
+  h->entry_func = func;
+  h->task_handle = xTaskCreateStaticPinnedToCore(freeRTOSTaskEntryFunc, "civetweb",
+                  h->stack_size, h, CONFIG_ESP32_PTHREAD_TASK_PRIO_DEFAULT,
+                  h->x_stack, h->task_buffer, 0);
+  result = (h->task_handle != NULL) ? 0 : -1;
 
 #else
 	pthread_attr_t attr;
@@ -5867,21 +5868,17 @@ mg_start_thread_with_id(mg_thread_func_t func,
 	int result;
 
 #if defined(ESP_PLATFORM)
-  result = 0;
-
-  thread_id.stack_size = (HTTP_ESP_STACK + sizeof(StackType_t) - 1) / sizeof(StackType_t);
-  thread_id.task_buffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); 
-  thread_id.x_stack = (StackType_t*) heap_caps_malloc(thread_id.stack_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  thread_id.param = param;
-  thread_id.entry_func = func;
-  thread_id.task_handle = xTaskCreateStaticPinnedToCore(freeRTOSTaskEntryFunc, "civetweb", thread_id.stack_size, &thread_id,
-                  CONFIG_ESP32_PTHREAD_TASK_PRIO_DEFAULT, thread_id.x_stack, thread_id.task_buffer, 1);
-  if (thread_id.task_handle != NULL) {
-    result = 0;
-		*threadidptr = thread_id;
-  } else {
-    result = -1;
-  }
+  /* Write directly to *threadidptr (persistent ctx storage) so the task
+   * entry function doesn't dereference a dangling local-variable pointer. */
+  threadidptr->stack_size = (HTTP_ESP_STACK + sizeof(StackType_t) - 1) / sizeof(StackType_t);
+  threadidptr->task_buffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  threadidptr->x_stack = (StackType_t*) heap_caps_malloc(threadidptr->stack_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  threadidptr->param = param;
+  threadidptr->entry_func = func;
+  threadidptr->task_handle = xTaskCreateStaticPinnedToCore(freeRTOSTaskEntryFunc, "civetweb",
+                  threadidptr->stack_size, threadidptr,
+                  CONFIG_ESP32_PTHREAD_TASK_PRIO_DEFAULT, threadidptr->x_stack, threadidptr->task_buffer, 0);
+  result = (threadidptr->task_handle != NULL) ? 0 : -1;
 #else
 
 #if defined(__ZEPHYR__)
