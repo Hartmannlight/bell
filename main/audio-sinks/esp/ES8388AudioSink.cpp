@@ -1,4 +1,5 @@
 #include "ES8388AudioSink.h"
+#include <math.h>
 
 struct es8388_cmd_s {
   uint8_t reg;
@@ -30,8 +31,8 @@ ES8388AudioSink::ES8388AudioSink() {
       .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,  //2-channels
       .communication_format = (i2s_comm_format_t)I2S_COMM_FORMAT_STAND_I2S,
       .intr_alloc_flags = 0,  //Default interrupt priority
-      .dma_buf_count = 8,
-      .dma_buf_len = 512,
+      .dma_buf_count = 16,
+      .dma_buf_len = 1024,
       .use_apll = true,
       .tx_desc_auto_clear = true,  //Auto clear tx descriptor on underflow
       .fixed_mclk = 256 * 44100};
@@ -114,13 +115,13 @@ ES8388AudioSink::ES8388AudioSink() {
   writeReg(ES8388_ADCCONTROL8, 0x20);
   writeReg(ES8388_ADCCONTROL9, 0x20);
 
-  /* set LOUT1 / ROUT1 volume: 0dB (unattenuated) */
-  writeReg(ES8388_DACCONTROL24, 0x1e);
-  writeReg(ES8388_DACCONTROL25, 0x1e);
+  /* set LOUT1 / ROUT1 volume: -3dB to prevent clipping */
+  writeReg(ES8388_DACCONTROL24, 0x1b);
+  writeReg(ES8388_DACCONTROL25, 0x1b);
 
-  /* set LOUT2 / ROUT2 volume: 0dB (unattenuated) */
-  writeReg(ES8388_DACCONTROL26, 0x1e);
-  writeReg(ES8388_DACCONTROL27, 0x1e);
+  /* set LOUT2 / ROUT2 volume: -3dB */
+  writeReg(ES8388_DACCONTROL26, 0x1b);
+  writeReg(ES8388_DACCONTROL27, 0x1b);
 
   /* power up and enable DAC; power up ADC (no MIC bias) */
   writeReg(ES8388_DACPOWER, 0x3c);
@@ -152,10 +153,16 @@ void ES8388AudioSink::writeReg(uint8_t reg_add, uint8_t data) {
 ES8388AudioSink::~ES8388AudioSink() {}
 
 void ES8388AudioSink::volumeChanged(uint16_t volume) {
-  // Volume is 0-65536. 
-  // ES8388 DAC volume registers (4 and 5) range from 0x00 (0dB) to 0xFF (mute, -96.375dB).
-  // So we invert the scale: volume 65536 -> 0x00, volume 0 -> 0xFF
-  uint8_t vol = 255 - (volume * 255 / 65536);
-  writeReg(ES8388_DACCONTROL4, vol);
-  writeReg(ES8388_DACCONTROL5, vol);
+  uint8_t vol_reg = 255;
+  if (volume > 0) {
+      // 65536 is 1.0 -> 0dB attenuation.
+      // ES8388 attenuation step is -0.375dB.
+      float attenuation_db = -20.0f * log10f((float)volume / 65536.0f);
+      int steps = (int)(attenuation_db / 0.375f);
+      if (steps > 255) steps = 255;
+      if (steps < 0) steps = 0;
+      vol_reg = steps;
+  }
+  writeReg(ES8388_DACCONTROL4, vol_reg);
+  writeReg(ES8388_DACCONTROL5, vol_reg);
 }
