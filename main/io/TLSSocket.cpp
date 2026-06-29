@@ -1,16 +1,13 @@
 #include "TLSSocket.h"
 
-#include <mbedtls/net_sockets.h>  // for mbedtls_net_connect, mbedtls_net_free
-#include <mbedtls/ssl.h>          // for mbedtls_ssl_conf_authmode, mbedtls_...
-#include <stdexcept>              // for runtime_error
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <stdexcept>
+#include <cstring>
 
-#include "BellLogger.h"  // for AbstractLogger, BELL_LOG
-#include "X509Bundle.h"  // for shouldVerify, attach
+#include "BellLogger.h"
+#include "X509Bundle.h"
 
-/**
- * Platform TLSSocket implementation for mbedtls 4.0 / PSA-Crypto.
- * RNG is handled internally by PSA; no explicit entropy/ctr_drbg needed.
- */
 bell::TLSSocket::TLSSocket() {
   this->isClosed = false;
   mbedtls_net_init(&server_fd);
@@ -21,11 +18,8 @@ bell::TLSSocket::TLSSocket() {
 void bell::TLSSocket::open(const std::string& hostUrl, uint16_t port) {
   int ret;
 
-  // PSA must be initialized before any TLS 1.3 / PSA-backed operation.
-  // psa_crypto_init() is idempotent; safe to call on every open().
   psa_crypto_init();
 
-  // Re-init ssl and conf each time open() is called (supports reconnect).
   mbedtls_ssl_free(&ssl);
   mbedtls_ssl_config_free(&conf);
   mbedtls_ssl_init(&ssl);
@@ -52,12 +46,19 @@ void bell::TLSSocket::open(const std::string& hostUrl, uint16_t port) {
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
   }
 
-  // Force TLS 1.2: TLS 1.3 PSA key-share generation leaks PSA_ERROR_INVALID_ARGUMENT
-  // (-135) on ESP32-S3 without going through the mbedtls error mapping table.
   mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
   mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
 
-  // mbedtls 4.0: RNG is handled internally by PSA, ssl_conf_rng removed
+  mbedtls_entropy_init(&entropy);
+  mbedtls_ctr_drbg_init(&ctr_drbg);
+  const char *pers = "cspot_tls";
+  if ((ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+                                   (const unsigned char *)pers, strlen(pers))) != 0) {
+    BELL_LOG(error, "http_tls", "failed! mbedtls_ctr_drbg_seed returned %d\n", ret);
+    throw std::runtime_error("mbedtls_ctr_drbg_seed failed");
+  }
+  mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
+
   if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0) {
     BELL_LOG(error, "http_tls", "failed! ssl_setup returned %d\n", ret);
     throw std::runtime_error("mbedtls_ssl_setup failed");
@@ -98,6 +99,8 @@ void bell::TLSSocket::close() {
     mbedtls_net_free(&server_fd);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
-    this->isClosed = true;
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+    isClosed = true;
   }
 }

@@ -39,19 +39,15 @@ class Task {
       this->priority = ESP_TASK_PRIO_MIN + 1;
     if (runOnPSRAM) {
       this->xStack = (StackType_t*)heap_caps_malloc(
-          this->stackSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+          this->stackSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       if (!this->xStack) {
-        ESP_LOGE("BellTask", "FATAL: no internal RAM for task '%s' stack (%d bytes). "
-                 "Free internal: %d",
+        ESP_LOGE("BellTask", "FATAL: no PSRAM for task '%s' stack (%d bytes). "
+                 "Free PSRAM: %d",
                  this->TASK.c_str(), this->stackSize,
-                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         abort();
       }
-      if (!esp_ptr_internal(this->xStack)) {
-        ESP_LOGE("BellTask", "FATAL: task '%s' stack @ %p is PSRAM (MALLOC_CAP_INTERNAL returned non-internal!)",
-                 this->TASK.c_str(), (void*)this->xStack);
-        abort();
-      }
+      // Removed esp_ptr_internal check because stack is now in PSRAM
     }
 #endif
   }

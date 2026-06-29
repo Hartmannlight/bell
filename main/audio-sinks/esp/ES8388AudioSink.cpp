@@ -6,6 +6,12 @@ struct es8388_cmd_s {
 };
 
 ES8388AudioSink::ES8388AudioSink() {
+  softwareVolumeControl = false;
+  // enable PA
+  gpio_reset_pin((gpio_num_t)21);
+  gpio_set_direction((gpio_num_t)21, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t)21, 1);
+
   // configure i2c
   i2c_config = {
       .mode = I2C_MODE_MASTER,
@@ -22,7 +28,7 @@ ES8388AudioSink::ES8388AudioSink() {
       .sample_rate = 44100,
       .bits_per_sample = (i2s_bits_per_sample_t)16,
       .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,  //2-channels
-      .communication_format = (i2s_comm_format_t)I2S_COMM_FORMAT_STAND_MSB,
+      .communication_format = (i2s_comm_format_t)I2S_COMM_FORMAT_STAND_I2S,
       .intr_alloc_flags = 0,  //Default interrupt priority
       .dma_buf_count = 8,
       .dma_buf_len = 512,
@@ -31,6 +37,7 @@ ES8388AudioSink::ES8388AudioSink() {
       .fixed_mclk = 256 * 44100};
 
   i2s_pin_config_t pin_config = {
+      .mck_io_num = 0,       // MCLK for ES8388 on Ai-Thinker board
       .bck_io_num = 27,
       .ws_io_num = 25,
       .data_out_num = 26,
@@ -143,3 +150,12 @@ void ES8388AudioSink::writeReg(uint8_t reg_add, uint8_t data) {
 }
 
 ES8388AudioSink::~ES8388AudioSink() {}
+
+void ES8388AudioSink::volumeChanged(uint16_t volume) {
+  // Volume is 0-65536. 
+  // ES8388 DAC volume registers (4 and 5) range from 0x00 (0dB) to 0xFF (mute, -96.375dB).
+  // So we invert the scale: volume 65536 -> 0x00, volume 0 -> 0xFF
+  uint8_t vol = 255 - (volume * 255 / 65536);
+  writeReg(ES8388_DACCONTROL4, vol);
+  writeReg(ES8388_DACCONTROL5, vol);
+}

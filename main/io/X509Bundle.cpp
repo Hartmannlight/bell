@@ -57,9 +57,8 @@ int bell::X509Bundle::crtCheckCertificate(mbedtls_x509_crt* child,
     goto cleanup;
   }
 
-  // mbedtls 4.0: sig_opts removed, verify_ext signature changed
   if ((ret = mbedtls_pk_verify_ext(
-           child->MBEDTLS_PRIVATE(sig_pk),
+           child->MBEDTLS_PRIVATE(sig_pk), child->MBEDTLS_PRIVATE(sig_opts),
            &parent.pk, child->MBEDTLS_PRIVATE(sig_md), hash,
            mbedtls_md_get_size(md_info), child->MBEDTLS_PRIVATE(sig).p,
            child->MBEDTLS_PRIVATE(sig).len)) != 0) {

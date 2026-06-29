@@ -26,8 +26,8 @@ class WebSocketHandler : public CivetWebSocketHandler {
   }
 
   virtual bool handleConnection(CivetServer* server,
-                                struct mg_connection* conn) {
-    this->stateHandler(conn, BellHTTPServer::WSState::CONNECTED);
+                                const struct mg_connection* conn) {
+    this->stateHandler(const_cast<struct mg_connection*>(conn), BellHTTPServer::WSState::CONNECTED);
     return true;
   }
 
@@ -49,8 +49,8 @@ class WebSocketHandler : public CivetWebSocketHandler {
     return true;
   }
 
-  virtual void handleClose(CivetServer* server, struct mg_connection* conn) {
-    stateHandler(conn, BellHTTPServer::WSState::CLOSED);
+  virtual void handleClose(CivetServer* server, const struct mg_connection* conn) {
+    stateHandler(const_cast<struct mg_connection*>(conn), BellHTTPServer::WSState::CLOSED);
   }
 };
 

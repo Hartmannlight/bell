@@ -82,6 +82,8 @@ class ES8388AudioSink : public BufferedAudioSink {
   ES8388AudioSink();
   ~ES8388AudioSink();
 
+  void volumeChanged(uint16_t volume) override;
+
   bool begin(int sda = -1, int scl = -1, uint32_t frequency = 400000U);
 
   enum ES8388_OUT {

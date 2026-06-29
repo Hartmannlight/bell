@@ -4,8 +4,6 @@ from __future__ import absolute_import
 import os.path
 import sys
 
-import pkg_resources
-
 from ._utils import has_grpcio_protoc, invoke_protoc
 
 dirname = os.path.dirname(__file__)
@@ -26,7 +24,8 @@ if os.path.isfile(protosrc):
         if has_grpcio_protoc():
             # grpcio-tools has an extra CLI argument
             # from grpc.tools.protoc __main__ invocation.
-            _builtin_proto_include = pkg_resources.resource_filename('grpc_tools', '_proto')
+            import grpc_tools
+            _builtin_proto_include = os.path.join(os.path.dirname(grpc_tools.__file__), '_proto')
 
             cmd.append("-I={}".format(_builtin_proto_include))
         try:

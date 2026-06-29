@@ -14,6 +14,8 @@
 
 #include "mbedtls/net_sockets.h"  // for mbedtls_net_context
 #include "mbedtls/ssl.h"          // for mbedtls_ssl_config, mbedtls_ssl_con...
+#include "mbedtls/entropy.h"
+#include "mbedtls/ctr_drbg.h"
 
 namespace bell {
 class TLSSocket : public bell::Socket {
@@ -21,6 +23,8 @@ class TLSSocket : public bell::Socket {
   mbedtls_net_context server_fd;
   mbedtls_ssl_context ssl;
   mbedtls_ssl_config conf;
+  mbedtls_entropy_context entropy;
+  mbedtls_ctr_drbg_context ctr_drbg;
 
   bool isClosed = true;
 
